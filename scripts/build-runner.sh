@@ -66,6 +66,8 @@ mv -- "$runner/bin/wineserver" "$runner/bin/wineserver-real"
 install -m 755 "$out/broker/wine-dispatch" "$runner/bin/wine-dispatch"
 ln -s wine-dispatch "$runner/bin/wine"
 ln -s wine-dispatch "$runner/bin/wineserver"
+# Wine 11 WoW64 installs no wine64; Bottles and the tested local runner address 64-bit prefixes through bin/wine64.
+[[ -e $runner/bin/wine64 || -L $runner/bin/wine64 ]] || ln -s wine "$runner/bin/wine64"
 
 {
     echo "name: $name"
