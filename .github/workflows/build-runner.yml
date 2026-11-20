@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (c) 2026 the wine-wayland-desktop contributors
+# Builds the unsigned Wine runner from the commit pinned in wine.lock (scripts/build-runner.sh) and optionally publishes it as a GitHub release.
+# Manual run: Actions -> build-runner -> Run workflow. A release is created only when release_tag is set; otherwise the tarball is kept as a 14-day workflow artifact.
+name: build-runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Create a release with this tag (for example runner-11.18-r1); empty = artifact only'
+        required: false
+        default: ''
+      without_x:
+        description: 'Configure with --without-x (the tested runner links X11; leave off until a gate run passes)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-runner
+  cancel-in-progress: false
+
+env:
+  # Ubuntu 24.04 development packages for the features the fork needs plus the ones the tested runner links. A missing one makes build-runner.sh fail, not silently drop a feature.
+  APT_PACKAGES: >-
+    build-essential flex bison pkg-config ccache zstd git
+    gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+    libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev
+    libfreetype-dev libfontconfig-dev libgnutls28-dev libpulse-dev libasound2-dev libudev-dev
+    libunwind-dev libusb-1.0-0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+    libvulkan-dev libsdl2-dev libpcap-dev libcups2-dev libgl-dev libegl-dev
+    libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+    libx11-dev libxext-dev libxrender-dev libxcursor-dev libxi-dev libxrandr-dev libxfixes-dev libxcomposite-dev libxinerama-dev
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    outputs:
+      archive: ${{ steps.build.outputs.archive }}
+      wine_commit: ${{ steps.lock.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read wine.lock
+        id: lock
+        run: |
+          set -euo pipefail
+          for key in url commit tree base_commit; do
+            value=$(sed -n "s/^$key=//p" wine.lock)
+            [[ -n $value ]] || { echo "wine.lock lacks $key" >&2; exit 1; }
+            echo "$key=$value" >> "$GITHUB_OUTPUT"
+          done
+
+      # A blobless fetch keeps the full commit history (needed for the base-ancestor check) without every historic file.
+      - name: Fetch the pinned Wine commit
+        env:
+          WINE_URL: ${{ steps.lock.outputs.url }}
+          WINE_COMMIT: ${{ steps.lock.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git init -q wine
+          git -C wine remote add origin "$WINE_URL"
+          git -C wine fetch -q --filter=blob:none origin "$WINE_COMMIT"
+          git -C wine checkout -q --detach "$WINE_COMMIT"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $APT_PACKAGES
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ steps.lock.outputs.commit }}
+          restore-keys: ccache-
+
+      - name: Build
+        id: build
+        env:
+          WITHOUT_X: ${{ inputs.without_x }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/lib/ccache:$PATH
+          extra=()
+          [[ $WITHOUT_X == true ]] && extra+=(--configure-arg --without-x)
+          bash scripts/build-runner.sh --wine-src wine --out out --jobs "$(nproc)" "${extra[@]}"
+          ccache -s | head -5
+          archive=$(cd out && ls ./*.tar.zst | head -1)
+          echo "archive=${archive#./}" >> "$GITHUB_OUTPUT"
+
+      - name: Keep logs when the build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: out/*.log
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runner
+          path: |
+            out/*.tar.zst
+            out/*.tar.zst.sha256
+            out/BUILD-INFO.txt
+          retention-days: 14
+          compression-level: 0
+
+  release:
+    needs: build
+    if: ${{ inputs.release_tag != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: runner
+          path: out
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          WINE_COMMIT: ${{ needs.build.outputs.wine_commit }}
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum -c "$ARCHIVE.sha256")
+          {
+            echo "Unsigned Wine runner built by this repository's \`build-runner\` workflow."
+            echo
+            echo "- Corresponding source: https://github.com/WavJaby/wine/commit/$WINE_COMMIT (pinned in \`wine.lock\`); the runner is built from exactly that tree."
+            echo "- Built on Ubuntu 24.04 (glibc 2.39): needs a host with at least that glibc."
+            echo "- Not signed. Local signing is a separate private-testing step described in FAQ.md."
+            echo "- Not a Wine project release and not supported by WineHQ. The fork notice and attribution table are in NOTICE.md."
+            echo "- Provenance and build flags: \`BUILD-INFO.txt\` inside the archive and attached here."
+            echo
+            echo '```'
+            cat out/BUILD-INFO.txt
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" "out/$ARCHIVE" "out/$ARCHIVE.sha256" out/BUILD-INFO.txt --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"
