@@ -48,7 +48,8 @@ args=(--enable-archs=i386,x86_64 --disable-tests --disable-winemenubuilder --wit
 (cd "$build" && "$src/configure" "${args[@]}") > "$out/configure.log" 2>&1 || { tail -30 "$out/configure.log" >&2; die 'configure failed'; }
 # The fork's features hide behind optional libraries: fail loudly instead of shipping a runner without them.
 grep -q '^#define SONAME_LIBDBUS_1 ' "$build/include/config.h" || die 'configure did not find libdbus (tray and toast bridge): development package missing?'
-[[ -f $build/dlls/winewayland.drv/Makefile ]] || die 'configure disabled winewayland.drv: wayland-client, wayland-protocols or xkbcommon development package missing?'
+# The winewayland.drv Makefile is generated even when the driver is disabled, so check configure's own notice (configure.ac WINE_NOTICE_WITH(wayland)).
+! grep -q "the Wayland driver won't be supported" "$out/configure.log" || die 'configure disabled winewayland.drv: wayland-client, wayland-scanner, xkbcommon or xkbregistry development package missing?'
 make -C "$build" -j"$jobs" > "$out/make.log" 2>&1 || { tail -40 "$out/make.log" >&2; die 'make failed'; }
 make -C "$build" DESTDIR="$stage" install > "$out/install.log" 2>&1 || { tail -30 "$out/install.log" >&2; die 'make install failed'; }
 for f in bin/wine bin/wineserver lib/wine/x86_64-unix/winewayland.so lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/wpnapps.dll; do

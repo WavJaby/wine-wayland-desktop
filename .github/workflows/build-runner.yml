@@ -28,10 +28,11 @@ env:
   APT_PACKAGES: >-
     build-essential flex bison pkg-config ccache zstd git
     gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
-    libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev
+    libwayland-dev wayland-protocols libxkbcommon-dev libxkbregistry-dev libdbus-1-dev
     libfreetype-dev libfontconfig-dev libgnutls28-dev libpulse-dev libasound2-dev libudev-dev
     libunwind-dev libusb-1.0-0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
     libvulkan-dev libsdl2-dev libpcap-dev libcups2-dev libgl-dev libegl-dev
+    libkrb5-dev libva-dev libpcsclite-dev libsane-dev libgphoto2-dev
     libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
     libx11-dev libxext-dev libxrender-dev libxcursor-dev libxi-dev libxrandr-dev libxfixes-dev libxcomposite-dev libxinerama-dev
 
